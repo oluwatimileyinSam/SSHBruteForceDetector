@@ -1,9 +1,36 @@
 # SSH Brute Force Detector
 
-A small Python script that reads an SSH login log and finds IP addresses with many failed logins. It counts the failures for each IP and marks the ones that go over a limit.
+A small Python script that reads an SSH authentication log and flags IP addresses with repeated failed logins, the basic pattern of a brute force or password guessing attack.
 
 ## How it works
 
-The script reads sample.log line by line. When a line contains "Failed password", it pulls out the IP address and adds one to that IP's count. At the end it prints every IP with its number of failed logins. Any IP with 5 or more gets ALERT in front.
+The script reads sample.log line by line. When a line contains "Failed password", it pulls out the source IP and adds one to that IP's count. At the end it prints every IP with its number of failed logins. Any IP at or above the threshold gets ALERT in front.
 
-The limit is the threshold variable at the top of detector.py. Change that number to make the rule stricter or looser.
+The threshold is the `threshold` variable at the top of detector.py (default 3). Raise it to reduce noise, lower it to catch slower attacks.
+
+## Run it
+
+    git clone https://github.com/oluwatimileyinSam/SSHBruteForceDetector.git
+    cd SSHBruteForceDetector
+    python3 detector.py
+
+No extra packages needed.
+
+## Sample output
+
+    ALERT 203.0.113.5 | failed logins: 6
+    ALERT 198.51.100.7 | failed logins: 4
+    203.0.113.99 | failed logins: 2
+    198.51.100.23 | failed logins: 1
+
+## In a real SOC
+
+On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. Next step for this script: add a time window, and flag an IP that fails many times and then succeeds (possible compromised account).
+
+## Skills shown
+
+Log analysis, Linux authentication logs, brute force detection logic, Python.
+
+## Author
+
+Oluwatimileyin Fagoyinbo | [LinkedIn](https://linkedin.com/in/oluwatimileyin-fagoyinbo-b08885247)
