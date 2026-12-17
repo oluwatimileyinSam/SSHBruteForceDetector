@@ -1,0 +1,139 @@
+"""Tests for detector.py. No network, no extra packages. Run them with:
+
+    python3 -m unittest discover -s tests -v
+"""
+import io
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+import detector  # noqa: E402
+
+SAMPLE_LOG = os.path.join(ROOT, "sample.log")
+
+FAILED = "Nov 10 09:15:01 server sshd[1234]: Failed password for root from 203.0.113.5 port 52144 ssh2"
+INVALID_USER = ("Nov 10 09:15:08 server sshd[1236]: Failed password for invalid user admin "
+                "from 198.51.100.7 port 52150 ssh2")
+ACCEPTED = "Nov 10 09:16:10 server sshd[1240]: Accepted password for user1 from 192.168.1.10 port 50000 ssh2"
+
+
+class TestParseFailedIp(unittest.TestCase):
+    def test_failed_password_line(self):
+        self.assertEqual(detector.parse_failed_ip(FAILED), "203.0.113.5")
+
+    def test_invalid_user_line(self):
+        self.assertEqual(detector.parse_failed_ip(INVALID_USER), "198.51.100.7")
+
+    def test_accepted_login_is_ignored(self):
+        self.assertIsNone(detector.parse_failed_ip(ACCEPTED))
+
+    def test_unrelated_line_is_ignored(self):
+        self.assertIsNone(detector.parse_failed_ip("Nov 10 09:20:00 server CRON[99]: job started"))
+
+    def test_empty_line_is_ignored(self):
+        self.assertIsNone(detector.parse_failed_ip(""))
+
+    def test_failed_line_without_ip_does_not_crash(self):
+        self.assertIsNone(detector.parse_failed_ip("Failed password for root"))
+
+
+class TestCountFailedLogins(unittest.TestCase):
+    def test_counts_per_ip(self):
+        counts = detector.count_failed_logins([FAILED, FAILED, INVALID_USER, ACCEPTED])
+        self.assertEqual(counts, {"203.0.113.5": 2, "198.51.100.7": 1})
+
+    def test_no_failures_gives_empty_result(self):
+        self.assertEqual(detector.count_failed_logins([ACCEPTED, ""]), {})
+
+    def test_keeps_first_seen_order(self):
+        counts = detector.count_failed_logins([INVALID_USER, FAILED, INVALID_USER])
+        self.assertEqual(list(counts), ["198.51.100.7", "203.0.113.5"])
+
+
+class TestBuildReport(unittest.TestCase):
+    def test_alert_at_threshold(self):
+        report = detector.build_report({"203.0.113.5": 3}, threshold=3)
+        self.assertEqual(report, ["ALERT 203.0.113.5 | failed logins: 3"])
+
+    def test_no_alert_below_threshold(self):
+        report = detector.build_report({"203.0.113.99": 2}, threshold=3)
+        self.assertEqual(report, ["203.0.113.99 | failed logins: 2"])
+
+    def test_custom_threshold(self):
+        report = detector.build_report({"198.51.100.7": 4}, threshold=5)
+        self.assertEqual(report, ["198.51.100.7 | failed logins: 4"])
+
+
+class TestSampleLog(unittest.TestCase):
+    """The README's sample output must match what the tool really prints."""
+
+    def test_sample_log_counts(self):
+        with open(SAMPLE_LOG) as f:
+            counts = detector.count_failed_logins(f)
+        self.assertEqual(counts, {
+            "203.0.113.5": 6,
+            "198.51.100.7": 4,
+            "203.0.113.99": 2,
+            "198.51.100.23": 1,
+        })
+
+    def test_sample_log_report(self):
+        self.assertEqual(detector.analyze_file(SAMPLE_LOG), [
+            "ALERT 203.0.113.5 | failed logins: 6",
+            "ALERT 198.51.100.7 | failed logins: 4",
+            "203.0.113.99 | failed logins: 2",
+            "198.51.100.23 | failed logins: 1",
+        ])
+
+    def test_successful_login_ip_never_reported(self):
+        report = "\n".join(detector.analyze_file(SAMPLE_LOG))
+        self.assertNotIn("192.168.1.10", report)
+
+
+class TestMain(unittest.TestCase):
+    def run_main(self, args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = detector.main(args)
+        return code, out.getvalue()
+
+    def test_main_prints_report(self):
+        code, output = self.run_main([SAMPLE_LOG])
+        self.assertEqual(code, 0)
+        self.assertIn("ALERT 203.0.113.5 | failed logins: 6", output)
+
+    def test_threshold_option(self):
+        code, output = self.run_main([SAMPLE_LOG, "--threshold", "5"])
+        self.assertEqual(code, 0)
+        self.assertIn("ALERT 203.0.113.5", output)
+        self.assertNotIn("ALERT 198.51.100.7", output)
+
+    def test_missing_file(self):
+        code, output = self.run_main([os.path.join(ROOT, "no_such_file.log")])
+        self.assertEqual(code, 1)
+        self.assertIn("log file not found", output)
+
+    def test_bad_threshold(self):
+        code, output = self.run_main([SAMPLE_LOG, "--threshold", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("must be 1 or more", output)
+
+    def test_other_log_file(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as tmp:
+            tmp.write("\n".join([FAILED] * 3 + [ACCEPTED]) + "\n")
+            path = tmp.name
+        try:
+            code, output = self.run_main([path])
+        finally:
+            os.remove(path)
+        self.assertEqual(code, 0)
+        self.assertEqual(output.strip(), "ALERT 203.0.113.5 | failed logins: 3")
+
+
+if __name__ == "__main__":
+    unittest.main()
