@@ -13,3 +13,4 @@ Nov 10 09:17:02 server sshd[1236]: Failed password for invalid user oracle from 
 Nov 10 09:17:15 server sshd[1250]: Failed password for ubuntu from 198.51.100.23 port 52210 ssh2
 Nov 10 09:17:40 server sshd[1234]: Failed password for root from 203.0.113.5 port 52220 ssh2
 Nov 10 09:18:05 server sshd[1260]: Accepted password for user1 from 192.168.1.10 port 50010 ssh2
+Nov 10 09:18:30 server sshd[1270]: Accepted password for root from 203.0.113.5 port 52230 ssh2

@@ -132,11 +132,16 @@ class TestSampleLog(unittest.TestCase):
 
     def test_sample_log_report(self):
         self.assertEqual(detector.analyze_file(SAMPLE_LOG), [
+            "CRITICAL 203.0.113.5 | login as root after 6 failed logins | MITRE T1078",
             "ALERT 203.0.113.5 | failed logins: 6 | MITRE T1110.001",
             "ALERT 198.51.100.7 | failed logins: 4 | MITRE T1110.001",
             "203.0.113.99 | failed logins: 2",
             "198.51.100.23 | failed logins: 1",
         ])
+
+    def test_sample_log_has_one_compromise(self):
+        counts, compromises = detector.analyze_log(SAMPLE_LOG)
+        self.assertEqual(compromises, [{"ip": "203.0.113.5", "user": "root", "failed_before": 6}])
 
     def test_successful_login_ip_never_reported(self):
         report = "\n".join(detector.analyze_file(SAMPLE_LOG))
