@@ -6,7 +6,9 @@ A small Python script that reads an SSH authentication log and flags IP addresse
 
 ## How it works
 
-The script reads the log line by line. When a line contains "Failed password", it pulls out the source IP and adds one to that IP's count. At the end it prints every IP with its number of failed logins. Any IP at or above the threshold gets ALERT in front. Successful logins and unrelated lines are ignored.
+The script reads the log line by line. When a line contains "Failed password", it pulls out the source IP and adds one to that IP's count. At the end it prints every IP with its number of failed logins. Any IP at or above the threshold gets ALERT in front. Unrelated lines are ignored.
+
+It also watches successful logins. If an IP that already failed at or above the threshold then logs in, the script prints a CRITICAL line first: the attacker may have guessed the password. Normal logins from IPs with no failures are not reported.
 
 The default threshold is 3. Raise it to reduce noise, lower it to catch slower attacks.
 
@@ -20,29 +22,47 @@ Options:
 
     python3 detector.py /var/log/auth.log        # read another log file
     python3 detector.py sample.log --threshold 5 # change the alert threshold
+    python3 detector.py --json                   # JSON output for a SIEM or ticket
 
 No extra packages needed.
 
 ## Sample output
 
-    ALERT 203.0.113.5 | failed logins: 6
-    ALERT 198.51.100.7 | failed logins: 4
+    CRITICAL 203.0.113.5 | login as root after 6 failed logins | MITRE T1078
+    ALERT 203.0.113.5 | failed logins: 6 | MITRE T1110.001
+    ALERT 198.51.100.7 | failed logins: 4 | MITRE T1110.001
     203.0.113.99 | failed logins: 2
     198.51.100.23 | failed logins: 1
+
+With --json each finding has severity (critical, high or info), ip, failed_logins, description and mitre, so it can be sent to a SIEM or pasted into a ticket.
+
+## MITRE ATT&CK mapping
+
+| Finding | Technique | Why |
+|---|---|---|
+| ALERT | T1110.001 Brute Force: Password Guessing | many failed passwords from one IP |
+| CRITICAL | T1078 Valid Accounts | the same IP then logged in, so a real account may be in the attacker's hands |
+
+## Triage steps for a CRITICAL
+
+1. Check the IP on AbuseIPDB or VirusTotal.
+2. Confirm with the account owner if the login was theirs.
+3. If not: disable the account or reset its password, end its sessions, and block the IP.
+4. Look at what the account did after the login (commands, new users, cron jobs, SSH keys added).
 
 ## Running tests
 
     python3 -m unittest discover -s tests -v
 
-20 unittest tests cover line parsing, counting, the threshold, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
+34 unittest tests cover line parsing, counting, the threshold, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
 
 ## In a real SOC
 
-On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. Next step for this script: add a time window, and flag an IP that fails many times and then succeeds (possible compromised account).
+On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. A second rule catches a success after many failures, which this script now does too. Next step: add a time window (for example 10 failures in 5 minutes).
 
 ## Skills shown
 
-Log analysis, Linux authentication logs, brute force detection logic, Python, unit testing, CI with GitHub Actions.
+Log analysis, Linux authentication logs, brute force detection logic, MITRE ATT&CK mapping, JSON output, Python, unit testing, CI with GitHub Actions.
 
 ## Author
 
