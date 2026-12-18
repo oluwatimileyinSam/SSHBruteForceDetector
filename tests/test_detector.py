@@ -58,11 +58,19 @@ class TestCountFailedLogins(unittest.TestCase):
 class TestBuildReport(unittest.TestCase):
     def test_alert_at_threshold(self):
         report = detector.build_report({"203.0.113.5": 3}, threshold=3)
-        self.assertEqual(report, ["ALERT 203.0.113.5 | failed logins: 3"])
+        self.assertEqual(report, ["ALERT 203.0.113.5 | failed logins: 3 | MITRE T1110.001"])
 
     def test_no_alert_below_threshold(self):
         report = detector.build_report({"203.0.113.99": 2}, threshold=3)
         self.assertEqual(report, ["203.0.113.99 | failed logins: 2"])
+
+    def test_alert_has_mitre_tag(self):
+        report = detector.build_report({"203.0.113.5": 6}, threshold=3)
+        self.assertIn("MITRE T1110.001", report[0])
+
+    def test_no_mitre_tag_below_threshold(self):
+        report = detector.build_report({"203.0.113.99": 2}, threshold=3)
+        self.assertNotIn("MITRE", report[0])
 
     def test_custom_threshold(self):
         report = detector.build_report({"198.51.100.7": 4}, threshold=5)
@@ -84,8 +92,8 @@ class TestSampleLog(unittest.TestCase):
 
     def test_sample_log_report(self):
         self.assertEqual(detector.analyze_file(SAMPLE_LOG), [
-            "ALERT 203.0.113.5 | failed logins: 6",
-            "ALERT 198.51.100.7 | failed logins: 4",
+            "ALERT 203.0.113.5 | failed logins: 6 | MITRE T1110.001",
+            "ALERT 198.51.100.7 | failed logins: 4 | MITRE T1110.001",
             "203.0.113.99 | failed logins: 2",
             "198.51.100.23 | failed logins: 1",
         ])
@@ -105,7 +113,7 @@ class TestMain(unittest.TestCase):
     def test_main_prints_report(self):
         code, output = self.run_main([SAMPLE_LOG])
         self.assertEqual(code, 0)
-        self.assertIn("ALERT 203.0.113.5 | failed logins: 6", output)
+        self.assertIn("ALERT 203.0.113.5 | failed logins: 6 | MITRE T1110.001", output)
 
     def test_threshold_option(self):
         code, output = self.run_main([SAMPLE_LOG, "--threshold", "5"])
@@ -132,7 +140,7 @@ class TestMain(unittest.TestCase):
         finally:
             os.remove(path)
         self.assertEqual(code, 0)
-        self.assertEqual(output.strip(), "ALERT 203.0.113.5 | failed logins: 3")
+        self.assertEqual(output.strip(), "ALERT 203.0.113.5 | failed logins: 3 | MITRE T1110.001")
 
 
 if __name__ == "__main__":

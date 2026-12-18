@@ -1,7 +1,8 @@
 """SSH Brute Force Detector.
 
 Reads an SSH authentication log and counts failed logins per source IP.
-Any IP at or above the threshold is flagged with ALERT.
+Any IP at or above the threshold is flagged with ALERT and tagged with
+MITRE ATT&CK T1110.001 (Brute Force: Password Guessing).
 
 Usage:
     python3 detector.py                      # reads sample.log, threshold 3
@@ -13,6 +14,9 @@ import sys
 
 DEFAULT_LOG = "sample.log"
 DEFAULT_THRESHOLD = 3
+
+# MITRE ATT&CK technique for repeated failed logins from one IP
+MITRE_BRUTE_FORCE = "T1110.001"  # Brute Force: Password Guessing
 
 
 def parse_failed_ip(line):
@@ -40,11 +44,13 @@ def count_failed_logins(lines):
 
 
 def build_report(counts, threshold=DEFAULT_THRESHOLD):
-    """Turn the counts into report lines. IPs at or above threshold get ALERT."""
+    """Turn the counts into report lines. IPs at or above threshold get ALERT
+    and the MITRE ATT&CK technique ID."""
     report = []
     for ip, total in counts.items():
         if total >= threshold:
-            report.append("ALERT " + ip + " | failed logins: " + str(total))
+            report.append("ALERT " + ip + " | failed logins: " + str(total)
+                          + " | MITRE " + MITRE_BRUTE_FORCE)
         else:
             report.append(ip + " | failed logins: " + str(total))
     return report
