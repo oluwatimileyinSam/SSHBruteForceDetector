@@ -20,6 +20,7 @@ FAILED = "Nov 10 09:15:01 server sshd[1234]: Failed password for root from 203.0
 INVALID_USER = ("Nov 10 09:15:08 server sshd[1236]: Failed password for invalid user admin "
                 "from 198.51.100.7 port 52150 ssh2")
 ACCEPTED = "Nov 10 09:16:10 server sshd[1240]: Accepted password for user1 from 192.168.1.10 port 50000 ssh2"
+ATTACKER_IN = "Nov 10 09:18:30 server sshd[1270]: Accepted password for root from 203.0.113.5 port 52230 ssh2"
 
 
 class TestParseFailedIp(unittest.TestCase):
@@ -40,6 +41,45 @@ class TestParseFailedIp(unittest.TestCase):
 
     def test_failed_line_without_ip_does_not_crash(self):
         self.assertIsNone(detector.parse_failed_ip("Failed password for root"))
+
+
+class TestParseAccepted(unittest.TestCase):
+    def test_accepted_password_line(self):
+        self.assertEqual(detector.parse_accepted(ACCEPTED), ("user1", "192.168.1.10"))
+
+    def test_accepted_publickey_line(self):
+        line = "Nov 10 09:30:00 server sshd[1300]: Accepted publickey for deploy from 10.0.0.5 port 50100 ssh2"
+        self.assertEqual(detector.parse_accepted(line), ("deploy", "10.0.0.5"))
+
+    def test_failed_line_is_not_accepted(self):
+        self.assertIsNone(detector.parse_accepted(FAILED))
+
+    def test_unrelated_line_is_ignored(self):
+        self.assertIsNone(detector.parse_accepted("Nov 10 09:20:00 server CRON[99]: job started"))
+
+
+class TestSuccessAfterFailure(unittest.TestCase):
+    def test_success_after_many_failures_is_flagged(self):
+        hits = detector.find_success_after_failure([FAILED, FAILED, FAILED, ATTACKER_IN], threshold=3)
+        self.assertEqual(hits, [{"ip": "203.0.113.5", "user": "root", "failed_before": 3}])
+
+    def test_success_after_few_failures_is_not_flagged(self):
+        hits = detector.find_success_after_failure([FAILED, FAILED, ATTACKER_IN], threshold=3)
+        self.assertEqual(hits, [])
+
+    def test_success_before_failures_is_not_flagged(self):
+        hits = detector.find_success_after_failure([ATTACKER_IN, FAILED, FAILED, FAILED], threshold=3)
+        self.assertEqual(hits, [])
+
+    def test_normal_user_login_is_not_flagged(self):
+        hits = detector.find_success_after_failure([FAILED, FAILED, FAILED, ACCEPTED], threshold=3)
+        self.assertEqual(hits, [])
+
+    def test_critical_line_comes_first_in_report(self):
+        hits = [{"ip": "203.0.113.5", "user": "root", "failed_before": 3}]
+        report = detector.build_report({"203.0.113.5": 3}, threshold=3, compromises=hits)
+        self.assertEqual(report[0],
+                         "CRITICAL 203.0.113.5 | login as root after 3 failed logins | MITRE T1078")
 
 
 class TestCountFailedLogins(unittest.TestCase):

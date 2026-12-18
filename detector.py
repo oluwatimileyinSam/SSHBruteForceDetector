@@ -4,6 +4,10 @@ Reads an SSH authentication log and counts failed logins per source IP.
 Any IP at or above the threshold is flagged with ALERT and tagged with
 MITRE ATT&CK T1110.001 (Brute Force: Password Guessing).
 
+If an IP that already hit the threshold then logs in successfully, it is
+flagged CRITICAL: the password may have been guessed. That is tagged with
+MITRE ATT&CK T1078 (Valid Accounts).
+
 Usage:
     python3 detector.py                      # reads sample.log, threshold 3
     python3 detector.py /var/log/auth.log    # reads another log
@@ -15,8 +19,9 @@ import sys
 DEFAULT_LOG = "sample.log"
 DEFAULT_THRESHOLD = 3
 
-# MITRE ATT&CK technique for repeated failed logins from one IP
+# MITRE ATT&CK techniques
 MITRE_BRUTE_FORCE = "T1110.001"  # Brute Force: Password Guessing
+MITRE_VALID_ACCOUNTS = "T1078"   # Valid Accounts (login with a guessed password)
 
 
 def parse_failed_ip(line):
@@ -27,6 +32,20 @@ def parse_failed_ip(line):
     if not parts:
         return None
     return parts[0]
+
+
+def parse_accepted(line):
+    """Return (user, ip) if the line is a successful SSH login, else None.
+
+    Works for both "Accepted password" and "Accepted publickey" lines.
+    """
+    if "Accepted " not in line or " for " not in line or " from " not in line:
+        return None
+    user_parts = line.split(" for ", 1)[1].split()
+    ip_parts = line.split(" from ", 1)[1].split()
+    if not user_parts or not ip_parts:
+        return None
+    return user_parts[0], ip_parts[0]
 
 
 def count_failed_logins(lines):
@@ -43,10 +62,37 @@ def count_failed_logins(lines):
     return counts
 
 
-def build_report(counts, threshold=DEFAULT_THRESHOLD):
-    """Turn the counts into report lines. IPs at or above threshold get ALERT
-    and the MITRE ATT&CK technique ID."""
+def find_success_after_failure(lines, threshold=DEFAULT_THRESHOLD):
+    """Find successful logins from IPs that already had `threshold` or more
+    failed logins. Returns a list of dicts: ip, user, failed_before."""
+    failed_so_far = {}
+    hits = []
+    for line in lines:
+        ip = parse_failed_ip(line)
+        if ip is not None:
+            failed_so_far[ip] = failed_so_far.get(ip, 0) + 1
+            continue
+        accepted = parse_accepted(line)
+        if accepted is None:
+            continue
+        user, ip = accepted
+        if failed_so_far.get(ip, 0) >= threshold:
+            hits.append({"ip": ip, "user": user, "failed_before": failed_so_far[ip]})
+    return hits
+
+
+def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
+    """Turn the results into report lines.
+
+    CRITICAL lines (success after many failures) come first, because they
+    are the ones an analyst must look at right away. Then one line per IP;
+    IPs at or above threshold get ALERT and the MITRE ATT&CK technique ID.
+    """
     report = []
+    for hit in compromises:
+        report.append("CRITICAL " + hit["ip"] + " | login as " + hit["user"]
+                      + " after " + str(hit["failed_before"]) + " failed logins"
+                      + " | MITRE " + MITRE_VALID_ACCOUNTS)
     for ip, total in counts.items():
         if total >= threshold:
             report.append("ALERT " + ip + " | failed logins: " + str(total)
@@ -56,11 +102,17 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD):
     return report
 
 
+def analyze_log(path, threshold=DEFAULT_THRESHOLD):
+    """Read a log file once. Returns (counts, compromises)."""
+    with open(path) as f:
+        lines = f.readlines()
+    return count_failed_logins(lines), find_success_after_failure(lines, threshold)
+
+
 def analyze_file(path, threshold=DEFAULT_THRESHOLD):
     """Read a log file and return the report lines."""
-    with open(path) as f:
-        counts = count_failed_logins(f)
-    return build_report(counts, threshold)
+    counts, compromises = analyze_log(path, threshold)
+    return build_report(counts, threshold, compromises)
 
 
 def main(argv=None):
