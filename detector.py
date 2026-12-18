@@ -12,8 +12,10 @@ Usage:
     python3 detector.py                      # reads sample.log, threshold 3
     python3 detector.py /var/log/auth.log    # reads another log
     python3 detector.py sample.log --threshold 5
+    python3 detector.py --json               # JSON output for a SIEM or ticket
 """
 import argparse
+import json
 import sys
 
 DEFAULT_LOG = "sample.log"
@@ -102,6 +104,30 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
     return report
 
 
+def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
+    """Same results as build_report, as a list of dicts (for --json)."""
+    findings = []
+    for hit in compromises:
+        findings.append({
+            "severity": "critical",
+            "ip": hit["ip"],
+            "user": hit["user"],
+            "failed_logins": hit["failed_before"],
+            "description": "successful login after repeated failed logins",
+            "mitre": MITRE_VALID_ACCOUNTS,
+        })
+    for ip, total in counts.items():
+        alert = total >= threshold
+        findings.append({
+            "severity": "high" if alert else "info",
+            "ip": ip,
+            "failed_logins": total,
+            "description": "repeated failed SSH logins" if alert else "failed SSH logins below threshold",
+            "mitre": MITRE_BRUTE_FORCE if alert else None,
+        })
+    return findings
+
+
 def analyze_log(path, threshold=DEFAULT_THRESHOLD):
     """Read a log file once. Returns (counts, compromises)."""
     with open(path) as f:
@@ -121,6 +147,8 @@ def main(argv=None):
                         help="log file to read (default: sample.log)")
     parser.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD,
                         help="failed logins needed to raise an ALERT (default: 3)")
+    parser.add_argument("--json", action="store_true",
+                        help="print the results as JSON instead of text")
     args = parser.parse_args(argv)
 
     if args.threshold < 1:
@@ -128,12 +156,21 @@ def main(argv=None):
         return 1
 
     try:
-        report = analyze_file(args.logfile, args.threshold)
+        counts, compromises = analyze_log(args.logfile, args.threshold)
     except FileNotFoundError:
         print("Error: log file not found: " + args.logfile)
         return 1
 
-    for line in report:
+    if args.json:
+        output = {
+            "logfile": args.logfile,
+            "threshold": args.threshold,
+            "findings": build_findings(counts, args.threshold, compromises),
+        }
+        print(json.dumps(output, indent=2))
+        return 0
+
+    for line in build_report(counts, args.threshold, compromises):
         print(line)
     return 0
 

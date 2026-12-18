@@ -3,6 +3,7 @@
     python3 -m unittest discover -s tests -v
 """
 import io
+import json
 import os
 import sys
 import tempfile
@@ -186,6 +187,22 @@ class TestMain(unittest.TestCase):
             os.remove(path)
         self.assertEqual(code, 0)
         self.assertEqual(output.strip(), "ALERT 203.0.113.5 | failed logins: 3 | MITRE T1110.001")
+
+    def test_json_option(self):
+        code, output = self.run_main([SAMPLE_LOG, "--json"])
+        self.assertEqual(code, 0)
+        data = json.loads(output)
+        self.assertEqual(data["threshold"], 3)
+        self.assertEqual(len(data["findings"]), 5)
+        first = data["findings"][0]
+        self.assertEqual(first["severity"], "critical")
+        self.assertEqual(first["user"], "root")
+        self.assertEqual(first["mitre"], "T1078")
+
+    def test_json_severity_levels(self):
+        code, output = self.run_main([SAMPLE_LOG, "--json"])
+        severities = [f["severity"] for f in json.loads(output)["findings"]]
+        self.assertEqual(severities, ["critical", "high", "high", "info", "info"])
 
 
 if __name__ == "__main__":
