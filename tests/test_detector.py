@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -42,6 +43,26 @@ class TestParseFailedIp(unittest.TestCase):
 
     def test_failed_line_without_ip_does_not_crash(self):
         self.assertIsNone(detector.parse_failed_ip("Failed password for root"))
+
+
+class TestParseTimestamp(unittest.TestCase):
+    def test_syslog_format(self):
+        self.assertEqual(detector.parse_timestamp(FAILED), datetime(2000, 11, 10, 9, 15, 1))
+
+    def test_iso_format(self):
+        line = ("2024-11-10T09:15:01.123456+00:00 server sshd[1234]: "
+                "Failed password for root from 203.0.113.5 port 52144 ssh2")
+        self.assertEqual(detector.parse_timestamp(line), datetime(2024, 11, 10, 9, 15, 1, 123456))
+
+    def test_single_digit_day(self):
+        line = "Feb  3 23:59:59 server sshd[1]: Failed password for root from 203.0.113.5 port 1 ssh2"
+        self.assertEqual(detector.parse_timestamp(line), datetime(2000, 2, 3, 23, 59, 59))
+
+    def test_line_without_time(self):
+        self.assertIsNone(detector.parse_timestamp("Failed password for root from 203.0.113.5"))
+
+    def test_empty_line(self):
+        self.assertIsNone(detector.parse_timestamp(""))
 
 
 class TestParseAccepted(unittest.TestCase):

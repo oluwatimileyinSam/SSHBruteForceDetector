@@ -17,6 +17,7 @@ Usage:
 import argparse
 import json
 import sys
+from datetime import datetime
 
 DEFAULT_LOG = "sample.log"
 DEFAULT_THRESHOLD = 3
@@ -34,6 +35,34 @@ def parse_failed_ip(line):
     if not parts:
         return None
     return parts[0]
+
+
+def parse_timestamp(line):
+    """Return the time at the start of a log line as a datetime, else None.
+
+    Works for the classic syslog format ("Nov 10 09:15:01 server sshd...")
+    and the ISO format newer Ubuntu and Debian servers write
+    ("2024-11-10T09:15:01.123456+00:00 server sshd...").
+
+    Classic syslog lines have no year, so the year is set to 2000 (a leap
+    year, so Feb 29 still works). Only the gaps between lines matter here.
+    """
+    parts = line.split()
+    if not parts:
+        return None
+    # ISO format: the whole timestamp is the first word
+    try:
+        stamp = datetime.fromisoformat(parts[0])
+        return stamp.replace(tzinfo=None)  # same server clock, so drop the offset
+    except ValueError:
+        pass
+    # Classic syslog format: the first three words, e.g. "Nov 10 09:15:01"
+    if len(parts) < 3:
+        return None
+    try:
+        return datetime.strptime("2000 " + " ".join(parts[:3]), "%Y %b %d %H:%M:%S")
+    except ValueError:
+        return None
 
 
 def parse_accepted(line):
