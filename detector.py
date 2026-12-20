@@ -8,10 +8,14 @@ If an IP that already hit the threshold then logs in successfully, it is
 flagged CRITICAL: the password may have been guessed. That is tagged with
 MITRE ATT&CK T1078 (Valid Accounts).
 
+With --window, an IP only gets ALERT when it reaches the threshold inside
+that many minutes, the way a SIEM rule counts ("5 failures in 1 minute").
+
 Usage:
     python3 detector.py                      # reads sample.log, threshold 3
     python3 detector.py /var/log/auth.log    # reads another log
     python3 detector.py sample.log --threshold 5
+    python3 detector.py --window 1           # ALERT only on 3+ failures in 1 minute
     python3 detector.py --json               # JSON output for a SIEM or ticket
 """
 import argparse
@@ -146,12 +150,17 @@ def find_success_after_failure(lines, threshold=DEFAULT_THRESHOLD):
     return hits
 
 
-def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
+def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=(),
+                 peaks=None, window_minutes=None):
     """Turn the results into report lines.
 
     CRITICAL lines (success after many failures) come first, because they
     are the ones an analyst must look at right away. Then one line per IP;
     IPs at or above threshold get ALERT and the MITRE ATT&CK technique ID.
+
+    If `peaks` is given (from peak_failures_in_window), an IP only gets ALERT
+    when its peak inside the window reaches the threshold, and each line
+    shows that peak.
     """
     report = []
     for hit in compromises:
@@ -159,11 +168,15 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
                       + " after " + str(hit["failed_before"]) + " failed logins"
                       + " | MITRE " + MITRE_VALID_ACCOUNTS)
     for ip, total in counts.items():
-        if total >= threshold:
-            report.append("ALERT " + ip + " | failed logins: " + str(total)
-                          + " | MITRE " + MITRE_BRUTE_FORCE)
+        line = ip + " | failed logins: " + str(total)
+        score = total
+        if peaks is not None:
+            score = peaks.get(ip, 0)
+            line += " | peak " + str(score) + " in " + str(window_minutes) + " min"
+        if score >= threshold:
+            report.append("ALERT " + line + " | MITRE " + MITRE_BRUTE_FORCE)
         else:
-            report.append(ip + " | failed logins: " + str(total))
+            report.append(line)
     return report
 
 
@@ -191,10 +204,15 @@ def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
     return findings
 
 
+def read_log(path):
+    """Read a log file and return its lines."""
+    with open(path) as f:
+        return f.readlines()
+
+
 def analyze_log(path, threshold=DEFAULT_THRESHOLD):
     """Read a log file once. Returns (counts, compromises)."""
-    with open(path) as f:
-        lines = f.readlines()
+    lines = read_log(path)
     return count_failed_logins(lines), find_success_after_failure(lines, threshold)
 
 
@@ -210,6 +228,8 @@ def main(argv=None):
                         help="log file to read (default: sample.log)")
     parser.add_argument("--threshold", type=int, default=DEFAULT_THRESHOLD,
                         help="failed logins needed to raise an ALERT (default: 3)")
+    parser.add_argument("--window", type=int, default=None, metavar="MINUTES",
+                        help="only ALERT when the threshold is reached inside this many minutes")
     parser.add_argument("--json", action="store_true",
                         help="print the results as JSON instead of text")
     args = parser.parse_args(argv)
@@ -217,12 +237,21 @@ def main(argv=None):
     if args.threshold < 1:
         print("Error: --threshold must be 1 or more")
         return 1
+    if args.window is not None and args.window < 1:
+        print("Error: --window must be 1 or more minutes")
+        return 1
 
     try:
-        counts, compromises = analyze_log(args.logfile, args.threshold)
+        lines = read_log(args.logfile)
     except FileNotFoundError:
         print("Error: log file not found: " + args.logfile)
         return 1
+
+    counts = count_failed_logins(lines)
+    compromises = find_success_after_failure(lines, args.threshold)
+    peaks = None
+    if args.window is not None:
+        peaks = peak_failures_in_window(lines, args.window)
 
     if args.json:
         output = {
@@ -233,7 +262,7 @@ def main(argv=None):
         print(json.dumps(output, indent=2))
         return 0
 
-    for line in build_report(counts, args.threshold, compromises):
+    for line in build_report(counts, args.threshold, compromises, peaks, args.window):
         print(line)
     return 0
 

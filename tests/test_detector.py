@@ -182,6 +182,19 @@ class TestBuildReport(unittest.TestCase):
         self.assertEqual(report, ["198.51.100.7 | failed logins: 4"])
 
 
+class TestReportWithWindow(unittest.TestCase):
+    def test_alert_uses_peak_not_total(self):
+        report = detector.build_report({"198.51.100.7": 4}, threshold=3,
+                                       peaks={"198.51.100.7": 2}, window_minutes=1)
+        self.assertEqual(report, ["198.51.100.7 | failed logins: 4 | peak 2 in 1 min"])
+
+    def test_alert_when_peak_reaches_threshold(self):
+        report = detector.build_report({"203.0.113.5": 6}, threshold=3,
+                                       peaks={"203.0.113.5": 4}, window_minutes=1)
+        self.assertEqual(report,
+                         ["ALERT 203.0.113.5 | failed logins: 6 | peak 4 in 1 min | MITRE T1110.001"])
+
+
 class TestSampleLog(unittest.TestCase):
     """The README's sample output must match what the tool really prints."""
 
@@ -267,6 +280,22 @@ class TestMain(unittest.TestCase):
         code, output = self.run_main([SAMPLE_LOG, "--json"])
         severities = [f["severity"] for f in json.loads(output)["findings"]]
         self.assertEqual(severities, ["critical", "high", "high", "info", "info"])
+
+    def test_window_option(self):
+        code, output = self.run_main([SAMPLE_LOG, "--window", "1"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output.splitlines(), [
+            "CRITICAL 203.0.113.5 | login as root after 6 failed logins | MITRE T1078",
+            "ALERT 203.0.113.5 | failed logins: 6 | peak 4 in 1 min | MITRE T1110.001",
+            "198.51.100.7 | failed logins: 4 | peak 2 in 1 min",
+            "203.0.113.99 | failed logins: 2 | peak 2 in 1 min",
+            "198.51.100.23 | failed logins: 1 | peak 1 in 1 min",
+        ])
+
+    def test_bad_window(self):
+        code, output = self.run_main([SAMPLE_LOG, "--window", "0"])
+        self.assertEqual(code, 1)
+        self.assertIn("--window must be 1 or more", output)
 
 
 if __name__ == "__main__":
