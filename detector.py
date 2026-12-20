@@ -180,8 +180,11 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=(),
     return report
 
 
-def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
-    """Same results as build_report, as a list of dicts (for --json)."""
+def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=(), peaks=None):
+    """Same results as build_report, as a list of dicts (for --json).
+
+    With `peaks`, each IP also gets peak_in_window, and severity follows it.
+    """
     findings = []
     for hit in compromises:
         findings.append({
@@ -193,14 +196,18 @@ def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=()):
             "mitre": MITRE_VALID_ACCOUNTS,
         })
     for ip, total in counts.items():
-        alert = total >= threshold
-        findings.append({
+        score = total if peaks is None else peaks.get(ip, 0)
+        alert = score >= threshold
+        finding = {
             "severity": "high" if alert else "info",
             "ip": ip,
             "failed_logins": total,
             "description": "repeated failed SSH logins" if alert else "failed SSH logins below threshold",
             "mitre": MITRE_BRUTE_FORCE if alert else None,
-        })
+        }
+        if peaks is not None:
+            finding["peak_in_window"] = score
+        findings.append(finding)
     return findings
 
 
@@ -257,7 +264,8 @@ def main(argv=None):
         output = {
             "logfile": args.logfile,
             "threshold": args.threshold,
-            "findings": build_findings(counts, args.threshold, compromises),
+            "window_minutes": args.window,
+            "findings": build_findings(counts, args.threshold, compromises, peaks),
         }
         print(json.dumps(output, indent=2))
         return 0

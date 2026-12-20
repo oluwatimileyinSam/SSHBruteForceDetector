@@ -297,6 +297,23 @@ class TestMain(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("--window must be 1 or more", output)
 
+    def test_json_without_window(self):
+        code, output = self.run_main([SAMPLE_LOG, "--json"])
+        data = json.loads(output)
+        self.assertIsNone(data["window_minutes"])
+        self.assertNotIn("peak_in_window", data["findings"][1])
+
+    def test_json_with_window(self):
+        code, output = self.run_main([SAMPLE_LOG, "--json", "--window", "1"])
+        self.assertEqual(code, 0)
+        data = json.loads(output)
+        self.assertEqual(data["window_minutes"], 1)
+        severities = [f["severity"] for f in data["findings"]]
+        self.assertEqual(severities, ["critical", "high", "info", "info", "info"])
+        self.assertEqual(data["findings"][1]["peak_in_window"], 4)
+        self.assertEqual(data["findings"][2]["peak_in_window"], 2)
+        self.assertIsNone(data["findings"][2]["mitre"])
+
 
 if __name__ == "__main__":
     unittest.main()
