@@ -80,6 +80,49 @@ class TestParseAccepted(unittest.TestCase):
         self.assertIsNone(detector.parse_accepted("Nov 10 09:20:00 server CRON[99]: job started"))
 
 
+def failed_at(time, ip="203.0.113.5"):
+    """A failed login line at a given time, e.g. failed_at("09:15:01")."""
+    return "Nov 10 " + time + " server sshd[1]: Failed password for root from " + ip + " port 1 ssh2"
+
+
+class TestPeakInWindow(unittest.TestCase):
+    def test_burst_inside_window(self):
+        lines = [failed_at("09:00:00"), failed_at("09:00:20"), failed_at("09:00:40")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 1), {"203.0.113.5": 3})
+
+    def test_slow_attack_is_spread_out(self):
+        lines = [failed_at("09:00:00"), failed_at("09:10:00"), failed_at("09:20:00")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 5), {"203.0.113.5": 1})
+
+    def test_finds_the_busiest_window(self):
+        lines = [failed_at("09:00:00"), failed_at("09:30:00"), failed_at("09:30:10"),
+                 failed_at("09:30:20"), failed_at("09:30:30"), failed_at("10:00:00")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 1), {"203.0.113.5": 4})
+
+    def test_window_edge_counts(self):
+        lines = [failed_at("09:00:00"), failed_at("09:05:00")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 5), {"203.0.113.5": 2})
+
+    def test_each_ip_counted_on_its_own(self):
+        lines = [failed_at("09:00:00"), failed_at("09:00:10", "198.51.100.7"), failed_at("09:00:20")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 1),
+                         {"203.0.113.5": 2, "198.51.100.7": 1})
+
+    def test_ignores_accepted_and_untimed_lines(self):
+        lines = [ACCEPTED, "Failed password for root from 203.0.113.5", failed_at("09:00:00")]
+        self.assertEqual(detector.peak_failures_in_window(lines, 5), {"203.0.113.5": 1})
+
+    def test_sample_log_one_minute(self):
+        with open(SAMPLE_LOG) as f:
+            peaks = detector.peak_failures_in_window(f, 1)
+        self.assertEqual(peaks, {
+            "203.0.113.5": 4,
+            "198.51.100.7": 2,
+            "203.0.113.99": 2,
+            "198.51.100.23": 1,
+        })
+
+
 class TestSuccessAfterFailure(unittest.TestCase):
     def test_success_after_many_failures_is_flagged(self):
         hits = detector.find_success_after_failure([FAILED, FAILED, FAILED, ATTACKER_IN], threshold=3)

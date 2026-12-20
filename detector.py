@@ -17,7 +17,7 @@ Usage:
 import argparse
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 DEFAULT_LOG = "sample.log"
 DEFAULT_THRESHOLD = 3
@@ -77,6 +77,40 @@ def parse_accepted(line):
     if not user_parts or not ip_parts:
         return None
     return user_parts[0], ip_parts[0]
+
+
+def peak_failures_in_window(lines, window_minutes):
+    """For each IP, find the most failed logins inside any time window of
+    `window_minutes` minutes. Returns a dict: ip -> peak count.
+
+    This is how a SIEM rule counts: "10 failures in 5 minutes" is a burst,
+    10 failures spread over a whole day is usually a user with a bad memory.
+    Failed lines without a readable time are skipped.
+    """
+    times = {}
+    for line in lines:
+        ip = parse_failed_ip(line)
+        if ip is None:
+            continue
+        stamp = parse_timestamp(line)
+        if stamp is None:
+            continue
+        times.setdefault(ip, []).append(stamp)
+
+    window = timedelta(minutes=window_minutes)
+    peaks = {}
+    for ip, stamps in times.items():
+        stamps.sort()
+        best = 0
+        start = 0
+        # Slide the window: move `start` forward until the first and last
+        # failure fit inside the window, then count what is inside.
+        for end in range(len(stamps)):
+            while stamps[end] - stamps[start] > window:
+                start += 1
+            best = max(best, end - start + 1)
+        peaks[ip] = best
+    return peaks
 
 
 def count_failed_logins(lines):
