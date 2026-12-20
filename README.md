@@ -12,6 +12,8 @@ It also watches successful logins. If an IP that already failed at or above the 
 
 The default threshold is 3. Raise it to reduce noise, lower it to catch slower attacks.
 
+With --window the script also reads the time on each line and only raises ALERT when an IP reaches the threshold inside that many minutes. That is how a SIEM rule counts: 5 failures in 1 minute is a script guessing passwords, 5 failures across a whole day is usually a person who forgot their password. It reads both the classic syslog time (Nov 10 09:15:01) and the ISO time newer Ubuntu and Debian servers write (2024-11-10T09:15:01.123456+00:00).
+
 ## Run it
 
     git clone https://github.com/oluwatimileyinSam/SSHBruteForceDetector.git
@@ -22,6 +24,7 @@ Options:
 
     python3 detector.py /var/log/auth.log        # read another log file
     python3 detector.py sample.log --threshold 5 # change the alert threshold
+    python3 detector.py --window 1               # ALERT only on 3+ failures inside 1 minute
     python3 detector.py --json                   # JSON output for a SIEM or ticket
 
 No extra packages needed.
@@ -34,7 +37,15 @@ No extra packages needed.
     203.0.113.99 | failed logins: 2
     198.51.100.23 | failed logins: 1
 
-With --json each finding has severity (critical, high or info), ip, failed_logins, description and mitre, so it can be sent to a SIEM or pasted into a ticket.
+With --window 1 the slower IP drops out of ALERT, because it never fails 3 times inside one minute:
+
+    CRITICAL 203.0.113.5 | login as root after 6 failed logins | MITRE T1078
+    ALERT 203.0.113.5 | failed logins: 6 | peak 4 in 1 min | MITRE T1110.001
+    198.51.100.7 | failed logins: 4 | peak 2 in 1 min
+    203.0.113.99 | failed logins: 2 | peak 2 in 1 min
+    198.51.100.23 | failed logins: 1 | peak 1 in 1 min
+
+With --json each finding has severity (critical, high or info), ip, failed_logins, description and mitre, so it can be sent to a SIEM or pasted into a ticket. With --window it also has window_minutes and a peak_in_window for each IP.
 
 ## MITRE ATT&CK mapping
 
@@ -54,15 +65,15 @@ With --json each finding has severity (critical, high or info), ip, failed_login
 
     python3 -m unittest discover -s tests -v
 
-34 unittest tests cover line parsing, counting, the threshold, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
+52 unittest tests cover line parsing, timestamps, counting, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
 
 ## In a real SOC
 
-On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. A second rule catches a success after many failures, which this script now does too. Next step: add a time window (for example 10 failures in 5 minutes).
+On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. A second rule catches a success after many failures, which this script now does too. The --window option is the same idea as a SIEM rule like "10 failures in 5 minutes", for example a Splunk search with bin _time span=5m and stats count by src_ip.
 
 ## Skills shown
 
-Log analysis, Linux authentication logs, brute force detection logic, MITRE ATT&CK mapping, JSON output, Python, unit testing, CI with GitHub Actions.
+Log analysis, Linux authentication logs, brute force detection logic, time window correlation, MITRE ATT&CK mapping, JSON output, Python, unit testing, CI with GitHub Actions.
 
 ## Author
 
