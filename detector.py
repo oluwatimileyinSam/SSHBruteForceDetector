@@ -8,6 +8,9 @@ If an IP that already hit the threshold then logs in successfully, it is
 flagged CRITICAL: the password may have been guessed. That is tagged with
 MITRE ATT&CK T1078 (Valid Accounts).
 
+An IP that tries several different usernames is flagged SPRAY and tagged with
+MITRE ATT&CK T1110.003 (Brute Force: Password Spraying).
+
 With --window, an IP only gets ALERT when it reaches the threshold inside
 that many minutes, the way a SIEM rule counts ("5 failures in 1 minute").
 
@@ -26,9 +29,12 @@ from datetime import datetime, timedelta
 
 DEFAULT_LOG = "sample.log"
 DEFAULT_THRESHOLD = 3
+DEFAULT_USERS = 3
+MAX_NAMES_SHOWN = 5
 
 # MITRE ATT&CK techniques
 MITRE_BRUTE_FORCE = "T1110.001"  # Brute Force: Password Guessing
+MITRE_SPRAYING = "T1110.003"     # Brute Force: Password Spraying
 MITRE_VALID_ACCOUNTS = "T1078"   # Valid Accounts (login with a guessed password)
 
 
@@ -166,12 +172,29 @@ def find_success_after_failure(lines, threshold=DEFAULT_THRESHOLD):
     return hits
 
 
+def find_spraying(lines, min_users=DEFAULT_USERS):
+    """Find IPs with failed logins for `min_users` or more different usernames.
+    Returns a list of dicts: ip, usernames (in the order they were tried)."""
+    names = {}
+    for line in lines:
+        login = parse_failed_login(line)
+        if login is None:
+            continue
+        user, ip = login
+        tried = names.setdefault(ip, [])
+        if user not in tried:
+            tried.append(user)
+    return [{"ip": ip, "usernames": tried} for ip, tried in names.items()
+            if len(tried) >= min_users]
+
+
 def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=(),
-                 peaks=None, window_minutes=None):
+                 peaks=None, window_minutes=None, spraying=()):
     """Turn the results into report lines.
 
     CRITICAL lines (success after many failures) come first, because they
-    are the ones an analyst must look at right away. Then one line per IP;
+    are the ones an analyst must look at right away. Then SPRAY lines (one IP,
+    many usernames). Then one line per IP;
     IPs at or above threshold get ALERT and the MITRE ATT&CK technique ID.
 
     If `peaks` is given (from peak_failures_in_window), an IP only gets ALERT
@@ -183,6 +206,13 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=(),
         report.append("CRITICAL " + hit["ip"] + " | login as " + hit["user"]
                       + " after " + str(hit["failed_before"]) + " failed logins"
                       + " | MITRE " + MITRE_VALID_ACCOUNTS)
+    for hit in spraying:
+        names = hit["usernames"]
+        shown = ", ".join(names[:MAX_NAMES_SHOWN])
+        if len(names) > MAX_NAMES_SHOWN:
+            shown += " and " + str(len(names) - MAX_NAMES_SHOWN) + " more"
+        report.append("SPRAY " + hit["ip"] + " | tried " + str(len(names))
+                      + " usernames: " + shown + " | MITRE " + MITRE_SPRAYING)
     for ip, total in counts.items():
         line = ip + " | failed logins: " + str(total)
         score = total
@@ -196,7 +226,8 @@ def build_report(counts, threshold=DEFAULT_THRESHOLD, compromises=(),
     return report
 
 
-def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=(), peaks=None):
+def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=(), peaks=None,
+                   spraying=()):
     """Same results as build_report, as a list of dicts (for --json).
 
     With `peaks`, each IP also gets peak_in_window, and severity follows it.
@@ -210,6 +241,14 @@ def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=(), peaks=No
             "failed_logins": hit["failed_before"],
             "description": "successful login after repeated failed logins",
             "mitre": MITRE_VALID_ACCOUNTS,
+        })
+    for hit in spraying:
+        findings.append({
+            "severity": "high",
+            "ip": hit["ip"],
+            "usernames": hit["usernames"],
+            "description": "failed logins for many different usernames",
+            "mitre": MITRE_SPRAYING,
         })
     for ip, total in counts.items():
         score = total if peaks is None else peaks.get(ip, 0)
@@ -253,12 +292,17 @@ def main(argv=None):
                         help="failed logins needed to raise an ALERT (default: 3)")
     parser.add_argument("--window", type=int, default=None, metavar="MINUTES",
                         help="only ALERT when the threshold is reached inside this many minutes")
+    parser.add_argument("--users", type=int, default=DEFAULT_USERS,
+                        help="different usernames from one IP needed to raise SPRAY (default: 3)")
     parser.add_argument("--json", action="store_true",
                         help="print the results as JSON instead of text")
     args = parser.parse_args(argv)
 
     if args.threshold < 1:
         print("Error: --threshold must be 1 or more")
+        return 1
+    if args.users < 2:
+        print("Error: --users must be 2 or more")
         return 1
     if args.window is not None and args.window < 1:
         print("Error: --window must be 1 or more minutes")
@@ -272,6 +316,7 @@ def main(argv=None):
 
     counts = count_failed_logins(lines)
     compromises = find_success_after_failure(lines, args.threshold)
+    spraying = find_spraying(lines, args.users)
     peaks = None
     if args.window is not None:
         peaks = peak_failures_in_window(lines, args.window)
@@ -281,12 +326,12 @@ def main(argv=None):
             "logfile": args.logfile,
             "threshold": args.threshold,
             "window_minutes": args.window,
-            "findings": build_findings(counts, args.threshold, compromises, peaks),
+            "findings": build_findings(counts, args.threshold, compromises, peaks, spraying),
         }
         print(json.dumps(output, indent=2))
         return 0
 
-    for line in build_report(counts, args.threshold, compromises, peaks, args.window):
+    for line in build_report(counts, args.threshold, compromises, peaks, args.window, spraying):
         print(line)
     return 0
 

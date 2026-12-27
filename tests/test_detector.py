@@ -170,6 +170,32 @@ class TestSuccessAfterFailure(unittest.TestCase):
                          "CRITICAL 203.0.113.5 | login as root after 3 failed logins | MITRE T1078")
 
 
+def failed_as(user, ip="198.51.100.7"):
+    """A failed login line for a given username."""
+    return ("Nov 10 09:15:01 server sshd[1]: Failed password for invalid user " + user
+            + " from " + ip + " port 1 ssh2")
+
+
+class TestSpraying(unittest.TestCase):
+    def test_many_usernames_from_one_ip(self):
+        lines = [failed_as("admin"), failed_as("test"), failed_as("oracle")]
+        self.assertEqual(detector.find_spraying(lines),
+                         [{"ip": "198.51.100.7", "usernames": ["admin", "test", "oracle"]}])
+
+    def test_same_username_is_counted_once(self):
+        lines = [failed_as("admin")] * 10 + [failed_as("test")]
+        self.assertEqual(detector.find_spraying(lines), [])
+
+    def test_usernames_from_different_ips_are_not_mixed(self):
+        lines = [failed_as("admin"), failed_as("test"), failed_as("oracle", "203.0.113.5")]
+        self.assertEqual(detector.find_spraying(lines), [])
+
+    def test_long_username_list_is_cut(self):
+        hits = [{"ip": "198.51.100.7", "usernames": ["a", "b", "c", "d", "e", "f", "g"]}]
+        self.assertEqual(detector.build_report({}, spraying=hits), [
+            "SPRAY 198.51.100.7 | tried 7 usernames: a, b, c, d, e and 2 more | MITRE T1110.003"])
+
+
 class TestCountFailedLogins(unittest.TestCase):
     def test_counts_per_ip(self):
         counts = detector.count_failed_logins([FAILED, FAILED, INVALID_USER, ACCEPTED])
@@ -293,7 +319,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(code, 0)
         data = json.loads(output)
         self.assertEqual(data["threshold"], 3)
-        self.assertEqual(len(data["findings"]), 5)
+        self.assertEqual(len(data["findings"]), 6)
         first = data["findings"][0]
         self.assertEqual(first["severity"], "critical")
         self.assertEqual(first["user"], "root")
@@ -302,18 +328,35 @@ class TestMain(unittest.TestCase):
     def test_json_severity_levels(self):
         code, output = self.run_main([SAMPLE_LOG, "--json"])
         severities = [f["severity"] for f in json.loads(output)["findings"]]
-        self.assertEqual(severities, ["critical", "high", "high", "info", "info"])
+        self.assertEqual(severities, ["critical", "high", "high", "high", "info", "info"])
 
     def test_window_option(self):
         code, output = self.run_main([SAMPLE_LOG, "--window", "1"])
         self.assertEqual(code, 0)
         self.assertEqual(output.splitlines(), [
             "CRITICAL 203.0.113.5 | login as root after 6 failed logins | MITRE T1078",
+            "SPRAY 198.51.100.7 | tried 3 usernames: admin, test, oracle | MITRE T1110.003",
             "ALERT 203.0.113.5 | failed logins: 6 | peak 4 in 1 min | MITRE T1110.001",
             "198.51.100.7 | failed logins: 4 | peak 2 in 1 min",
             "203.0.113.99 | failed logins: 2 | peak 2 in 1 min",
             "198.51.100.23 | failed logins: 1 | peak 1 in 1 min",
         ])
+
+    def test_users_option(self):
+        code, output = self.run_main([SAMPLE_LOG, "--users", "4"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("SPRAY", output)
+
+    def test_bad_users(self):
+        code, output = self.run_main([SAMPLE_LOG, "--users", "1"])
+        self.assertEqual(code, 1)
+        self.assertIn("--users must be 2 or more", output)
+
+    def test_json_spraying(self):
+        code, output = self.run_main([SAMPLE_LOG, "--json"])
+        spray = json.loads(output)["findings"][1]
+        self.assertEqual(spray["mitre"], "T1110.003")
+        self.assertEqual(spray["usernames"], ["admin", "test", "oracle"])
 
     def test_bad_window(self):
         code, output = self.run_main([SAMPLE_LOG, "--window", "0"])
@@ -332,10 +375,10 @@ class TestMain(unittest.TestCase):
         data = json.loads(output)
         self.assertEqual(data["window_minutes"], 1)
         severities = [f["severity"] for f in data["findings"]]
-        self.assertEqual(severities, ["critical", "high", "info", "info", "info"])
-        self.assertEqual(data["findings"][1]["peak_in_window"], 4)
-        self.assertEqual(data["findings"][2]["peak_in_window"], 2)
-        self.assertIsNone(data["findings"][2]["mitre"])
+        self.assertEqual(severities, ["critical", "high", "high", "info", "info", "info"])
+        self.assertEqual(data["findings"][2]["peak_in_window"], 4)
+        self.assertEqual(data["findings"][3]["peak_in_window"], 2)
+        self.assertIsNone(data["findings"][3]["mitre"])
 
 
 if __name__ == "__main__":
