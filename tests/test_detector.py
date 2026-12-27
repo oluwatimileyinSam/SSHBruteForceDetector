@@ -45,6 +45,29 @@ class TestParseFailedIp(unittest.TestCase):
         self.assertIsNone(detector.parse_failed_ip("Failed password for root"))
 
 
+class TestParseFailedLogin(unittest.TestCase):
+    def test_user_and_ip(self):
+        self.assertEqual(detector.parse_failed_login(FAILED), ("root", "203.0.113.5"))
+
+    def test_invalid_user_prefix_is_removed(self):
+        self.assertEqual(detector.parse_failed_login(INVALID_USER), ("admin", "198.51.100.7"))
+
+    def test_username_cannot_fake_the_ip(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: Failed password for invalid user "
+                "x from 8.8.8.8 from 203.0.113.5 port 52144 ssh2")
+        self.assertEqual(detector.parse_failed_ip(line), "203.0.113.5")
+
+    def test_username_cannot_fake_ip_and_port(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: Failed password for invalid user "
+                "x from 8.8.8.8 port 22 ssh2 from 203.0.113.5 port 52144 ssh2")
+        self.assertEqual(detector.parse_failed_ip(line), "203.0.113.5")
+
+    def test_repeated_message_line(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: message repeated 2 times: "
+                "[ Failed password for root from 203.0.113.5 port 52144 ssh2]")
+        self.assertEqual(detector.parse_failed_login(line), ("root", "203.0.113.5"))
+
+
 class TestParseTimestamp(unittest.TestCase):
     def test_syslog_format(self):
         self.assertEqual(detector.parse_timestamp(FAILED), datetime(2000, 11, 10, 9, 15, 1))

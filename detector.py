@@ -20,6 +20,7 @@ Usage:
 """
 import argparse
 import json
+import re
 import sys
 from datetime import datetime, timedelta
 
@@ -31,14 +32,29 @@ MITRE_BRUTE_FORCE = "T1110.001"  # Brute Force: Password Guessing
 MITRE_VALID_ACCOUNTS = "T1078"   # Valid Accounts (login with a guessed password)
 
 
+# The attacker chooses the username, so it cannot be trusted. Someone can log in
+# as "x from 8.8.8.8" to make the log line show a fake address. sshd writes the
+# real address last, so the pattern is tied to the end of the line.
+FAILED_LOGIN = re.compile(
+    r"Failed password for (?:invalid user )?(.*) from (\S+)"
+    r"(?: port \d+)?(?: ssh\d?)?\]?\s*$"
+)
+
+
+def parse_failed_login(line):
+    """Return (user, ip) if the line is a failed SSH login, else None."""
+    match = FAILED_LOGIN.search(line)
+    if match is None:
+        return None
+    return match.group(1), match.group(2)
+
+
 def parse_failed_ip(line):
     """Return the source IP if the line is a failed SSH login, else None."""
-    if "Failed password" not in line or "from " not in line:
+    login = parse_failed_login(line)
+    if login is None:
         return None
-    parts = line.split("from ")[1].split()
-    if not parts:
-        return None
-    return parts[0]
+    return login[1]
 
 
 def parse_timestamp(line):
