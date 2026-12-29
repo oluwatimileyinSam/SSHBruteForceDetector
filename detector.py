@@ -47,6 +47,13 @@ FAILED_LOGIN = re.compile(
 )
 
 
+# Same problem for successful logins. A username like "Accepted password for root"
+# is copied into the log, so the text only counts right after "sshd[pid]: ".
+ACCEPTED_LOGIN = re.compile(
+    r"^[^\[\]]*sshd[^\[\]\s]*\[\d+\]: Accepted \S+ for (.*) from (\S+) port \d+"
+)
+
+
 def parse_failed_login(line):
     """Return (user, ip) if the line is a failed SSH login, else None."""
     match = FAILED_LOGIN.search(line)
@@ -96,13 +103,10 @@ def parse_accepted(line):
 
     Works for both "Accepted password" and "Accepted publickey" lines.
     """
-    if "Accepted " not in line or " for " not in line or " from " not in line:
+    match = ACCEPTED_LOGIN.search(line)
+    if match is None:
         return None
-    user_parts = line.split(" for ", 1)[1].split()
-    ip_parts = line.split(" from ", 1)[1].split()
-    if not user_parts or not ip_parts:
-        return None
-    return user_parts[0], ip_parts[0]
+    return match.group(1), match.group(2)
 
 
 def peak_failures_in_window(lines, window_minutes):

@@ -70,6 +70,12 @@ The attacker picks the username, and sshd writes it into the log. Logging in as 
 
 An earlier version of this script read the first one, so an attacker could hide their own IP and get an innocent one blocked. sshd writes the real address last, so the script now reads the end of the line. Tests cover this case.
 
+The same trick can fake a successful login. The username `Accepted password for root from 8.8.8.8` gives this line, where nobody logged in:
+
+    Invalid user Accepted password for root from 8.8.8.8 from 203.0.113.5 port 52144
+
+So "Accepted" only counts when it comes right after `sshd[pid]:`, where sshd itself writes it.
+
 ## Triage steps for a CRITICAL
 
 1. Check the IP on AbuseIPDB or VirusTotal.
@@ -81,7 +87,7 @@ An earlier version of this script read the first one, so an attacker could hide 
 
     python3 -m unittest discover -s tests -v
 
-64 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
+67 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
 
 ## In a real SOC
 

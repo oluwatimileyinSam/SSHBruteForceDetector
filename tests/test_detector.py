@@ -96,6 +96,20 @@ class TestParseAccepted(unittest.TestCase):
         line = "Nov 10 09:30:00 server sshd[1300]: Accepted publickey for deploy from 10.0.0.5 port 50100 ssh2"
         self.assertEqual(detector.parse_accepted(line), ("deploy", "10.0.0.5"))
 
+    def test_username_cannot_fake_a_login(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: Invalid user Accepted password for root "
+                "from 203.0.113.5 from 198.51.100.7 port 52144")
+        self.assertIsNone(detector.parse_accepted(line))
+
+    def test_username_cannot_fake_a_whole_log_line(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: Invalid user sshd[2]: Accepted password for root "
+                "from 203.0.113.5 port 22 ssh2 from 198.51.100.7 port 52144")
+        self.assertIsNone(detector.parse_accepted(line))
+
+    def test_newer_sshd_session_name(self):
+        line = ACCEPTED.replace("sshd[", "sshd-session[")
+        self.assertEqual(detector.parse_accepted(line), ("user1", "192.168.1.10"))
+
     def test_failed_line_is_not_accepted(self):
         self.assertIsNone(detector.parse_accepted(FAILED))
 
