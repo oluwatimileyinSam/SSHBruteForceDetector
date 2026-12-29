@@ -17,11 +17,13 @@ that many minutes, the way a SIEM rule counts ("5 failures in 1 minute").
 Usage:
     python3 detector.py                      # reads sample.log, threshold 3
     python3 detector.py /var/log/auth.log    # reads another log
+    python3 detector.py /var/log/auth.log.2.gz   # reads a rotated, compressed log
     python3 detector.py sample.log --threshold 5
     python3 detector.py --window 1           # ALERT only on 3+ failures in 1 minute
     python3 detector.py --json               # JSON output for a SIEM or ticket
 """
 import argparse
+import gzip
 import json
 import re
 import sys
@@ -292,8 +294,13 @@ def build_findings(counts, threshold=DEFAULT_THRESHOLD, compromises=(), peaks=No
 
 
 def read_log(path):
-    """Read a log file and return its lines."""
-    with open(path) as f:
+    """Read a log file and return its lines. Files ending in .gz are unpacked.
+
+    Bytes that are not valid text are replaced, so one bad line cannot stop
+    the whole check.
+    """
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as f:
         return f.readlines()
 
 
@@ -337,6 +344,12 @@ def main(argv=None):
         lines = read_log(args.logfile)
     except FileNotFoundError:
         print("Error: log file not found: " + args.logfile)
+        return 1
+    except PermissionError:
+        print("Error: no permission to read " + args.logfile + " (try again with sudo)")
+        return 1
+    except (gzip.BadGzipFile, EOFError):
+        print("Error: not a complete .gz file: " + args.logfile)
         return 1
 
     counts = count_failed_logins(lines)

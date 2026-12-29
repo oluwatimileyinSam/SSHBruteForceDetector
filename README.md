@@ -25,6 +25,7 @@ With --window the script also reads the time on each line and only raises ALERT 
 Options:
 
     python3 detector.py /var/log/auth.log        # read another log file
+    python3 detector.py /var/log/auth.log.2.gz   # read a rotated, compressed log
     python3 detector.py sample.log --threshold 5 # change the alert threshold
     python3 detector.py --window 1               # ALERT only on 3+ failures inside 1 minute
     python3 detector.py --users 5                # SPRAY only on 5+ different usernames
@@ -87,11 +88,11 @@ So "Accepted" only counts when it comes right after `sshd[pid]:`, where sshd its
 
     python3 -m unittest discover -s tests -v
 
-74 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
+78 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
 
 ## In a real SOC
 
-On a Linux server the same lines are in /var/log/auth.log. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. A second rule catches a success after many failures, which this script now does too. The --window option is the same idea as a SIEM rule like "10 failures in 5 minutes", for example a Splunk search with bin _time span=5m and stats count by src_ip.
+On a Linux server the same lines are in /var/log/auth.log. Older days are in auth.log.1, auth.log.2.gz and so on, and the script reads those too, so you can check when an attack started. A SIEM rule does the same job: count failed SSH logins per source IP in a time window and alert above a limit. A second rule catches a success after many failures, which this script now does too. The --window option is the same idea as a SIEM rule like "10 failures in 5 minutes", for example a Splunk search with bin _time span=5m and stats count by src_ip.
 
 ## Skills shown
 

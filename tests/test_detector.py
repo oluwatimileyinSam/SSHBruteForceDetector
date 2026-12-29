@@ -2,6 +2,7 @@
 
     python3 -m unittest discover -s tests -v
 """
+import gzip
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -346,6 +348,38 @@ class TestMain(unittest.TestCase):
         code, output = self.run_main([os.path.join(ROOT, "no_such_file.log")])
         self.assertEqual(code, 1)
         self.assertIn("log file not found", output)
+
+    def run_on_bytes(self, data, suffix):
+        """Write data to a temporary file and run the script on it."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "auth" + suffix)
+            with open(path, "wb") as f:
+                f.write(data)
+            return self.run_main([path])
+
+    def test_gz_log_gives_same_result_as_plain_log(self):
+        with open(SAMPLE_LOG, "rb") as f:
+            data = f.read()
+        code, output = self.run_on_bytes(gzip.compress(data), ".log.2.gz")
+        self.assertEqual(code, 0)
+        self.assertEqual(output, self.run_main([SAMPLE_LOG])[1])
+
+    def test_broken_gz_gives_an_error(self):
+        code, output = self.run_on_bytes(b"this is not a gz file", ".log.gz")
+        self.assertEqual(code, 1)
+        self.assertIn("not a complete .gz file", output)
+
+    def test_bad_bytes_do_not_stop_the_check(self):
+        data = b"\xff\xfe broken line\n" + (FAILED + "\n").encode() * 3
+        code, output = self.run_on_bytes(data, ".log")
+        self.assertEqual(code, 0)
+        self.assertIn("ALERT 203.0.113.5 | failed logins: 3", output)
+
+    def test_no_permission(self):
+        with mock.patch("detector.read_log", side_effect=PermissionError):
+            code, output = self.run_main(["/var/log/auth.log"])
+        self.assertEqual(code, 1)
+        self.assertIn("try again with sudo", output)
 
     def test_bad_threshold(self):
         code, output = self.run_main([SAMPLE_LOG, "--threshold", "0"])
