@@ -54,12 +54,31 @@ ACCEPTED_LOGIN = re.compile(
 )
 
 
+REPEATED = re.compile(r"\]: message repeated (\d+) times: \[ $")
+
+
 def parse_failed_login(line):
     """Return (user, ip) if the line is a failed SSH login, else None."""
     match = FAILED_LOGIN.search(line)
     if match is None:
         return None
     return match.group(1), match.group(2)
+
+
+def failure_count(line):
+    """Return how many failed logins one log line stands for.
+
+    To save space, rsyslog can fold identical lines into one:
+    "message repeated 5 times: [ Failed password for root from ... ]"
+    That is 5 failures, not 1. Only the text before "Failed password" is
+    checked, because the attacker controls the username after it.
+    """
+    if parse_failed_login(line) is None:
+        return 0
+    match = REPEATED.search(line.split("Failed password", 1)[0])
+    if match is None:
+        return 1
+    return int(match.group(1))
 
 
 def parse_failed_ip(line):
@@ -115,7 +134,8 @@ def peak_failures_in_window(lines, window_minutes):
 
     This is how a SIEM rule counts: "10 failures in 5 minutes" is a burst,
     10 failures spread over a whole day is usually a user with a bad memory.
-    Failed lines without a readable time are skipped.
+    Failed lines without a readable time are skipped. A "message repeated"
+    line has one time for all its failures, so they count as one burst.
     """
     times = {}
     for line in lines:
@@ -125,7 +145,7 @@ def peak_failures_in_window(lines, window_minutes):
         stamp = parse_timestamp(line)
         if stamp is None:
             continue
-        times.setdefault(ip, []).append(stamp)
+        times.setdefault(ip, []).extend([stamp] * failure_count(line))
 
     window = timedelta(minutes=window_minutes)
     peaks = {}
@@ -150,10 +170,7 @@ def count_failed_logins(lines):
         ip = parse_failed_ip(line)
         if ip is None:
             continue
-        if ip in counts:
-            counts[ip] += 1
-        else:
-            counts[ip] = 1
+        counts[ip] = counts.get(ip, 0) + failure_count(line)
     return counts
 
 
@@ -165,7 +182,7 @@ def find_success_after_failure(lines, threshold=DEFAULT_THRESHOLD):
     for line in lines:
         ip = parse_failed_ip(line)
         if ip is not None:
-            failed_so_far[ip] = failed_so_far.get(ip, 0) + 1
+            failed_so_far[ip] = failed_so_far.get(ip, 0) + failure_count(line)
             continue
         accepted = parse_accepted(line)
         if accepted is None:

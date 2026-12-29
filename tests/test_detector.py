@@ -68,6 +68,27 @@ class TestParseFailedLogin(unittest.TestCase):
         self.assertEqual(detector.parse_failed_login(line), ("root", "203.0.113.5"))
 
 
+REPEATED = ("Nov 10 09:15:09 server sshd[1234]: message repeated 5 times: "
+            "[ Failed password for root from 203.0.113.5 port 52144 ssh2]")
+
+
+class TestRepeatedLines(unittest.TestCase):
+    def test_repeated_line_counts_every_failure(self):
+        self.assertEqual(detector.count_failed_logins([FAILED, REPEATED]), {"203.0.113.5": 6})
+
+    def test_repeated_line_counts_in_the_window(self):
+        self.assertEqual(detector.peak_failures_in_window([FAILED, REPEATED], 1), {"203.0.113.5": 6})
+
+    def test_login_after_repeated_line_is_critical(self):
+        hits = detector.find_success_after_failure([REPEATED, ATTACKER_IN])
+        self.assertEqual(hits, [{"ip": "203.0.113.5", "user": "root", "failed_before": 5}])
+
+    def test_username_cannot_fake_a_repeat(self):
+        line = ("Nov 10 09:15:01 server sshd[1]: Failed password for invalid user "
+                "x]: message repeated 999 times: [ Failed password for y from 203.0.113.5 port 1 ssh2")
+        self.assertEqual(detector.failure_count(line), 1)
+
+
 class TestParseTimestamp(unittest.TestCase):
     def test_syslog_format(self):
         self.assertEqual(detector.parse_timestamp(FAILED), datetime(2000, 11, 10, 9, 15, 1))
