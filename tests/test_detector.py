@@ -68,6 +68,20 @@ class TestParseFailedLogin(unittest.TestCase):
         self.assertEqual(detector.parse_failed_login(line), ("root", "203.0.113.5"))
 
 
+class TestFailureTypes(unittest.TestCase):
+    def test_keyboard_interactive_is_counted(self):
+        line = FAILED.replace("password", "keyboard-interactive/pam")
+        self.assertEqual(detector.parse_failed_login(line), ("root", "203.0.113.5"))
+
+    def test_keyboard_interactive_invalid_user(self):
+        line = INVALID_USER.replace("password", "keyboard-interactive/pam")
+        self.assertEqual(detector.parse_failed_login(line), ("admin", "198.51.100.7"))
+
+    def test_normal_client_noise_is_not_counted(self):
+        for method in ("publickey", "none"):
+            self.assertIsNone(detector.parse_failed_login(FAILED.replace("password", method)))
+
+
 REPEATED = ("Nov 10 09:15:09 server sshd[1234]: message repeated 5 times: "
             "[ Failed password for root from 203.0.113.5 port 52144 ssh2]")
 

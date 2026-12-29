@@ -41,8 +41,12 @@ MITRE_VALID_ACCOUNTS = "T1078"   # Valid Accounts (login with a guessed password
 # The attacker chooses the username, so it cannot be trusted. Someone can log in
 # as "x from 8.8.8.8" to make the log line show a fake address. sshd writes the
 # real address last, so the pattern is tied to the end of the line.
+#
+# Servers that ask for the password through PAM write "keyboard-interactive/pam"
+# instead of "password". "Failed publickey" and "Failed none" are left out:
+# normal SSH clients cause them before the real login.
 FAILED_LOGIN = re.compile(
-    r"Failed password for (?:invalid user )?(.*) from (\S+)"
+    r"Failed (?:password|keyboard-interactive\S*) for (?:invalid user )?(.*) from (\S+)"
     r"(?: port \d+)?(?: ssh\d?)?\]?\s*$"
 )
 
@@ -70,12 +74,12 @@ def failure_count(line):
 
     To save space, rsyslog can fold identical lines into one:
     "message repeated 5 times: [ Failed password for root from ... ]"
-    That is 5 failures, not 1. Only the text before "Failed password" is
-    checked, because the attacker controls the username after it.
+    That is 5 failures, not 1. Only the text before "Failed" is checked,
+    because the attacker controls the username after it.
     """
     if parse_failed_login(line) is None:
         return 0
-    match = REPEATED.search(line.split("Failed password", 1)[0])
+    match = REPEATED.search(line.split("Failed ", 1)[0])
     if match is None:
         return 1
     return int(match.group(1))

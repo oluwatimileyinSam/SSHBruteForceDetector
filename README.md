@@ -6,7 +6,7 @@ A small Python script that reads an SSH authentication log and flags IP addresse
 
 ## How it works
 
-The script reads the log line by line. When a line contains "Failed password", it pulls out the source IP and adds one to that IP's count. A line like "message repeated 5 times: [ Failed password ... ]" counts as 5, because syslog folds identical lines into one. At the end it prints every IP with its number of failed logins. Any IP at or above the threshold gets ALERT in front. Unrelated lines are ignored.
+The script reads the log line by line. When a line contains "Failed password" or "Failed keyboard-interactive" (the same thing on servers that ask through PAM), it pulls out the source IP and adds one to that IP's count. A line like "message repeated 5 times: [ Failed password ... ]" counts as 5, because syslog folds identical lines into one. At the end it prints every IP with its number of failed logins. Any IP at or above the threshold gets ALERT in front. Unrelated lines are ignored.
 
 It also watches successful logins. If an IP that already failed at or above the threshold then logs in, the script prints a CRITICAL line first: the attacker may have guessed the password. Normal logins from IPs with no failures are not reported.
 
@@ -87,7 +87,7 @@ So "Accepted" only counts when it comes right after `sshd[pid]:`, where sshd its
 
     python3 -m unittest discover -s tests -v
 
-71 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
+74 unittest tests cover line parsing, fake addresses in usernames, timestamps, counting, username spraying, the threshold, the time window, the CRITICAL check, the JSON output, the command line options and the sample output above. GitHub Actions runs them on every push (badge at the top).
 
 ## In a real SOC
 
